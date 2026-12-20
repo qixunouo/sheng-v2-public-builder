@@ -1,0 +1,13 @@
+*
+!/.gitignore
+!/README.md
+!/.github/
+!/.github/workflows/
+!/.github/workflows/build-sheng-v2-public.yml
+!/scripts/
+!/scripts/*.py
+!/scripts/*.sh
+!/tests/
+!/tests/test_*.py
+!/manifest/
+!/manifest/v2-pins.json

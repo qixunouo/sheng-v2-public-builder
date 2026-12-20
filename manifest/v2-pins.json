@@ -1,0 +1,34 @@
+{
+  "UniXNU-sheng": {
+    "url": "https://github.com/UniXNU/UniXNU-sheng.git",
+    "ref": "4c68819573c8a927f8d56026c2c1e6e8c58d8580",
+    "sha": "4c68819573c8a927f8d56026c2c1e6e8c58d8580",
+    "rationale": "16K NativeMetal, camera #255, Virtual UVC #258 and prelink #252/#253"
+  },
+  "UniXNU": {
+    "url": "https://github.com/UniXNU/UniXNU.git",
+    "ref": "4e260c91a6d3bd0dda1cd455ddfd3fe7b90e5a6c",
+    "sha": "4e260c91a6d3bd0dda1cd455ddfd3fe7b90e5a6c",
+    "rationale": "CLT, gestures and Music #399, swap-in #403 and native rodata #406/#408"
+  },
+  "NativeMetal": {
+    "url": "https://github.com/UniXNU/NativeMetal.git",
+    "ref": "cb6ca421255af4d34d3e05e18195835dc6f2e3f8",
+    "sha": "cb6ca421255af4d34d3e05e18195835dc6f2e3f8",
+    "rationale": "Keep #85 per sheng #256 to avoid #87 WindowServer freeze"
+  },
+  "uefi-sheng": {
+    "url": "https://github.com/UniXNU/uefi-sheng.git",
+    "ref": "39e7a6ea91b80941cdf9e1dafaad7264909c2d06",
+    "sha": "39e7a6ea91b80941cdf9e1dafaad7264909c2d06",
+    "rationale": "RAM targets #12 and embedded UNXNFAT1 mailbox #14"
+  },
+  "Ath12kWifi": {
+    "url": "https://github.com/UniXNU/Ath12kWifi.git",
+    "parent": "UniXNU-sheng",
+    "path": "drivers/Ath12kWifi",
+    "ref": "a1f973758545c7d0adbe77067f2f0686d258fcef",
+    "sha": "a1f973758545c7d0adbe77067f2f0686d258fcef",
+    "rationale": "Before #23 to avoid wmi.c:6349 use-after-free"
+  }
+}

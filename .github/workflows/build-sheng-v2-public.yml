@@ -1,0 +1,203 @@
+name: Sheng v2 16G
+on:
+  workflow_dispatch:
+    inputs:
+      mode: {type: choice, options: [phase1-boot-only, phase2-dualboot-unixnu], default: phase1-boot-only}
+      target_partition: {type: choice, options: [userdata, unixnu], default: userdata}
+      userdata_size: {type: string, required: true, description: 'Target GPT partition bytes (measure unixnu for Phase 2)'}
+      first_lba: {type: string, required: true}
+      data_gib: {type: string, required: true}
+      owned_memory_hex: {type: string, default: '0x280000000'}
+      page_size: {type: choice, options: [16k, 4k], default: 16k}
+      enable_camera: {type: boolean, default: true}
+      enable_fingerprint: {type: boolean, default: true}
+      enable_install_entry: {type: boolean, default: false}
+      build_root_storage: {type: boolean, default: false}
+      reuse_policies: {type: boolean, default: true}
+      stage1_run_id: {type: string, default: '', description: 'Leave blank. Public input.'}
+      policies_release_tag: {type: string, default: '', description: 'Leave blank. Public input.'}
+
+permissions: {}
+
+jobs:
+  package:
+    runs-on: macos-26
+    env:
+      MODE: ${{ inputs.mode }}
+      TARGET_PARTITION: ${{ inputs.target_partition }}
+      USERDATA_SIZE: ${{ inputs.userdata_size }}
+      FIRST_LBA: ${{ inputs.first_lba }}
+      UNIXNU_DATA_GIB: ${{ inputs.data_gib }}
+      OWNED_MEMORY: ${{ inputs.owned_memory_hex }}
+      PAGE_SIZE: ${{ inputs.page_size }}
+      CAMERA: ${{ inputs.enable_camera }}
+      FINGERPRINT: ${{ inputs.enable_fingerprint }}
+      INSTALL_ENTRY: ${{ inputs.enable_install_entry }}
+      BUILD_ROOT_STORAGE: ${{ inputs.build_root_storage }}
+      REUSE_POLICIES: ${{ inputs.reuse_policies }}
+    steps:
+      - name: Authorize dispatch
+        id: guard
+        env:
+          ALLOWED: ${{ github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' }}
+        run: |
+          set -eu
+          [[ "$ALLOWED" == true ]]
+          [[ "$USERDATA_SIZE" =~ ^[0-9]+$ && "$FIRST_LBA" =~ ^[0-9]+$ && "$UNIXNU_DATA_GIB" =~ ^[0-9]+$ ]]
+          if [[ "$MODE" == phase1-boot-only ]]; then
+            [[ "$TARGET_PARTITION" == userdata && "$BUILD_ROOT_STORAGE" == false &&
+               "$REUSE_POLICIES" == true && "$INSTALL_ENTRY" == false ]]
+          else
+            [[ "$MODE" == phase2-dualboot-unixnu && "$TARGET_PARTITION" == unixnu ]]
+          fi
+          [[ "$BUILD_ROOT_STORAGE" == true || "$REUSE_POLICIES" == true ]]
+          config=sheng_macos
+          if [[ "$PAGE_SIZE" == 4k ]]; then config=sheng_macos_4k; fi
+          echo "TARGET=$PWD/UniXNU/out/sheng/macos-27.3-26C5035r/$config" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: 'Register masks via ::add-mask::'
+        env:
+          PRIVATE_VAULT_TOKEN: ${{ secrets.PRIVATE_VAULT_TOKEN }}
+          PRIVATE_VAULT_REPO: ${{ secrets.PRIVATE_VAULT_REPO }}
+          STAGE1_RUN_ID: ${{ secrets.PRIVATE_STAGE1_RUN_ID || inputs.stage1_run_id }}
+          TAG: ${{ secrets.PRIVATE_POLICIES_TAG || inputs.policies_release_tag }}
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          UNIXNU_LAB_PASSWORD: ${{ inputs.build_root_storage && !inputs.reuse_policies && secrets.UNIXNU_LAB_PASSWORD || '' }}
+        run: |
+          python3 scripts/run_redacted.py --mask
+          test -n "$UNIXNU_UNIQUE_CHIP_ID"
+          test -n "$PRIVATE_VAULT_TOKEN"
+          if [[ "$REUSE_POLICIES" == true ]]; then
+            [[ "$STAGE1_RUN_ID" =~ ^[0-9]+$ && -n "$TAG" ]]
+          else
+            test -n "$UNIXNU_LAB_PASSWORD"
+          fi
+      - name: Load immutable revisions
+        id: pins
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, re
+          for name, pin in json.load(open('manifest/v2-pins.json')).items():
+              if not re.fullmatch('[a-f0-9]{40}', pin['sha']) or pin['sha'] != pin['ref']:
+                  raise ValueError(name)
+              print(name + '=' + pin['sha'])
+          PY
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: UniXNU/UniXNU-sheng
+          ref: ${{ steps.pins.outputs['UniXNU-sheng'] }}
+          path: device
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ steps.pins.outputs['UniXNU'] }}
+          path: UniXNU
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: UniXNU/NativeMetal
+          ref: ${{ steps.pins.outputs['NativeMetal'] }}
+          path: NativeMetal
+          submodules: false
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: UniXNU/uefi-sheng
+          ref: ${{ steps.pins.outputs['uefi-sheng'] }}
+          path: uefi-sheng
+          submodules: false
+          persist-credentials: false
+      - name: Pin Wi-Fi through subsequent release submodule updates
+        run: |
+          wifi=device/drivers/Ath12kWifi
+          sha=${{ steps.pins.outputs.Ath12kWifi }}
+          git -C "$wifi" fetch origin "$sha"
+          git -C "$wifi" checkout --detach "$sha"
+          git -C device update-index --cacheinfo "160000,$sha,drivers/Ath12kWifi"
+      - name: Patch and check pinned sources
+        run: |
+          args=(--board device/board.toml --payload-py UniXNU/scripts/unixnu/payload.py
+                --root-layout device/drivers/ShengUfs/RootLayout.h
+                --root-layout-test device/drivers/ShengUfs/tests/RootLayout.cpp
+                --userdata-py UniXNU/scripts/unixnu/userdata.py
+                --qcabt-native-macos27-py device/drivers/QcaBluetooth/tools/native_macos27.py
+                --macos-defconfig device/configs/sheng_macos_defconfig
+                --tree-root "$TARGET/tree" --workspace-root "$PWD"
+                --page-size "$PAGE_SIZE" --target-partition "$TARGET_PARTITION"
+                --userdata-size "$USERDATA_SIZE" --first-lba "$FIRST_LBA"
+                --data-gib "$UNIXNU_DATA_GIB" --owned-memory-hex "$OWNED_MEMORY")
+          if [[ "$CAMERA" == false ]]; then args+=(--disable-camera); fi
+          if [[ "$FINGERPRINT" == false ]]; then args+=(--disable-fingerprint); fi
+          if [[ "$INSTALL_ENTRY" == true ]]; then args+=(--enable-install-entry); fi
+          python3 scripts/apply_v2_16g_patches.py "${args[@]}"
+          python3 scripts/apply_v2_16g_patches.py "${args[@]}" --check
+      - name: Select Xcode 26
+        run: |
+          app=/Applications/Xcode_26.6.app
+          if [[ ! -d "$app" ]]; then
+            app=$(ls -d /Applications/Xcode_26.*.app | sort -V | tail -1)
+          fi
+          export DEVELOPER_DIR="$app/Contents/Developer"
+          xcodebuild -version | grep '^Xcode 26\.'
+          xcrun --sdk iphoneos --show-sdk-version
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+      - name: Configure native and firmware toolchains
+        run: |
+          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
+          mkdir uefi-toolchain
+          for tool in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            ln -s "$(brew --prefix llvm)/bin/$tool" uefi-toolchain/
+          done
+          ln -s "$(brew --prefix lld)/bin/lld-link" uefi-toolchain/
+          echo "CLANG_BIN=$PWD/uefi-toolchain/" >> "$GITHUB_ENV"
+          echo "NATIVE_METAL_DIR=$PWD/NativeMetal" >> "$GITHUB_ENV"
+          echo "UNIXNU_NATIVEMETAL_DIR=$PWD/NativeMetal" >> "$GITHUB_ENV"
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          channel=$(python3 -c 'import tomllib; print(tomllib.load(open("NativeMetal/rust-toolchain.toml","rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$channel" --profile minimal --component rust-src
+          rustup default "$channel"
+      - name: Download private inputs
+        if: inputs.reuse_policies
+        env:
+          PRIVATE_VAULT_TOKEN: ${{ secrets.PRIVATE_VAULT_TOKEN }}
+          PRIVATE_VAULT_REPO: ${{ secrets.PRIVATE_VAULT_REPO }}
+          TAG: ${{ secrets.PRIVATE_POLICIES_TAG || inputs.policies_release_tag }}
+          IMPORT_DIR: ${{ format('{0}/private-import', runner.temp) }}
+        run: |
+          bash scripts/vault.sh download >/dev/null 2>&1
+      - name: Restore build and verify
+        env:
+          STAGE1_RUN_ID: ${{ secrets.PRIVATE_STAGE1_RUN_ID || inputs.stage1_run_id }}
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          UNIXNU_LAB_PASSWORD: ${{ inputs.build_root_storage && !inputs.reuse_policies && secrets.UNIXNU_LAB_PASSWORD || '' }}
+          IMPORT_DIR: ${{ format('{0}/private-import', runner.temp) }}
+          WIFI_SHA: ${{ steps.pins.outputs.Ath12kWifi }}
+        run: |
+          umask 077
+          python3 scripts/run_redacted.py --quiet --log "$RUNNER_TEMP/logs/build.log" -- bash scripts/package_ci.sh
+      - name: Publish privately
+        env:
+          PRIVATE_VAULT_TOKEN: ${{ secrets.PRIVATE_VAULT_TOKEN }}
+          PRIVATE_VAULT_REPO: ${{ secrets.PRIVATE_VAULT_REPO }}
+        run: |
+          bash scripts/vault.sh publish >/dev/null 2>&1
+      - name: Draft private diagnostics
+        if: failure() && steps.guard.outcome == 'success' && hashFiles('scripts/vault.sh') != ''
+        env:
+          PRIVATE_VAULT_TOKEN: ${{ secrets.PRIVATE_VAULT_TOKEN }}
+          PRIVATE_VAULT_REPO: ${{ secrets.PRIVATE_VAULT_REPO }}
+        run: |
+          bash scripts/vault.sh failure >/dev/null 2>&1
+      - name: Cleanup
+        if: always()
+        run: |
+          rm -rf -- "${RUNNER_TEMP:?}/private-import" "$RUNNER_TEMP/logs" "$RUNNER_TEMP/bundle.tar.gz" device/scripts/policies UniXNU/out artifacts policy-artifact
