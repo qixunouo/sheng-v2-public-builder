@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -60,12 +61,55 @@ class Security(unittest.TestCase):
             gh = Path(tmp) / 'gh'
             gh.write_text('#!/bin/bash\n[[ "$1" == api ]] || exit 1\necho private\n')
             gh.chmod(0o700)
-            env = dict(PATH=tmp, RUNNER_TEMP=tmp, PRIVATE_VAULT_TOKEN='dummy',
+            env = dict(PATH=tmp + os.pathsep + os.environ["PATH"], RUNNER_TEMP=tmp, PRIVATE_VAULT_TOKEN='dummy',
                        PRIVATE_VAULT_REPO='test/private', MODE='test',
                        GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1')
             result = subprocess.check_output(
                 ['/bin/bash', ROOT / 'scripts/vault.sh', 'failure'], env=env, text=True)
             self.assertIn('::notice::', result)
+
+    def run_download(self, root, error=''):
+        gh = root / 'gh'
+        gh.write_text("""#!/bin/bash
+url=https://api.github.com/repos/test/private/releases/assets/42
+if [[ "$*" == 'api repos/test/private --jq .visibility' ]]; then
+    echo private
+elif [[ "$1" == api && "$2" == repos/test/private/releases/tags/hidden-tag && "$3" == --jq ]]; then
+    if [[ -n "$ERROR" ]]; then
+        echo "$GH_TOKEN $PRIVATE_VAULT_REPO $TAG $url $ERROR" >&2
+        exit 1
+    fi
+    echo "$url"
+elif [[ "$#" == 4 && "$1" == api && "$2" == -H && "$3" == 'Accept: application/octet-stream' && "$4" == "$url" ]]; then
+    cat fixture.tar.gz
+else
+    exit 2
+fi
+""")
+        gh.chmod(0o700)
+        env = dict(PATH=str(root) + os.pathsep + os.environ['PATH'],
+                   PRIVATE_VAULT_TOKEN='secret-token', PRIVATE_VAULT_REPO='test/private',
+                   TAG='hidden-tag', IMPORT_DIR=str(root / 'inputs'), ERROR=error)
+        return subprocess.run(['/bin/bash', ROOT / 'scripts/vault.sh', 'download'],
+                              cwd=root, env=env, capture_output=True, text=True)
+
+    def test_rest_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'policy').write_text('sample')
+            with tarfile.open(root / 'fixture.tar.gz', 'w:gz') as archive:
+                archive.add(root / 'policy', arcname='policy')
+            result = self.run_download(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'inputs/policy').read_text(), 'sample')
+
+    def test_release_lookup_diagnostic(self):
+        for error in ('(HTTP 403)', 'status: 403'):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as tmp:
+                result = self.run_download(Path(tmp), error)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(result.stderr, 'VAULT_STAGE_FAILED=release_lookup HTTP=403\n')
 
     def test_workflow(self):
         w, = (ROOT / '.github/workflows').iterdir()
@@ -77,6 +121,12 @@ class Security(unittest.TestCase):
                   'if: always()', '::add-mask::', 'private-import', 'vault.sh publish',
                   'vault.sh failure', 'run_redacted.py --quiet'):
             self.assertIn(s, y)
+        download = y.index('Download private inputs')
+        self.assertLess(y.index('Register masks via ::add-mask::'), download)
+        self.assertLess(download, y.index('Load immutable revisions'))
+        self.assertLess(download, y.index('Configure native and firmware toolchains'))
+        self.assertNotIn('STAGE1_RUN_ID', y[download:y.index('Load immutable revisions')])
+        self.assertIn('STAGE1_RUN_ID', y[y.index('Restore build and verify'):y.index('Publish privately')])
         self.assertNotIn('actions/cache', y)
         vault = (ROOT / 'scripts/vault.sh').read_text()
         for s in ('GH_TOKEN=$PRIVATE_VAULT_TOKEN', '== private', '--draft',
