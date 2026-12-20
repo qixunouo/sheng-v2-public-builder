@@ -41,6 +41,32 @@ class Security(unittest.TestCase):
                            for i in range(len(data)-n+1)):
                         self.fail(str(path.relative_to(ROOT)))
 
+    def test_optional_rust_toolchain(self):
+        workflow = (ROOT / '.github/workflows/build-sheng-v2-public.yml').read_text()
+        start = workflow.index('channel=stable')
+        script = workflow[start:workflow.index('rustup toolchain install', start)]
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / 'NativeMetal/rust-toolchain.toml'
+            config.parent.mkdir()
+            for expected in ('stable', 'nightly'):
+                if expected == 'nightly':
+                    config.write_text('[toolchain]\nchannel = "nightly"\n')
+                result = subprocess.check_output(
+                    ['bash', '-ec', script + 'echo "$channel"'], cwd=tmp, text=True)
+                self.assertEqual(result.strip(), expected)
+
+    def test_failure_without_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = Path(tmp) / 'gh'
+            gh.write_text('#!/bin/bash\n[[ "$1" == api ]] || exit 1\necho private\n')
+            gh.chmod(0o700)
+            env = dict(PATH=tmp, RUNNER_TEMP=tmp, PRIVATE_VAULT_TOKEN='dummy',
+                       PRIVATE_VAULT_REPO='test/private', MODE='test',
+                       GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1')
+            result = subprocess.check_output(
+                ['/bin/bash', ROOT / 'scripts/vault.sh', 'failure'], env=env, text=True)
+            self.assertIn('::notice::', result)
+
     def test_workflow(self):
         w, = (ROOT / '.github/workflows').iterdir()
         y = w.read_text()

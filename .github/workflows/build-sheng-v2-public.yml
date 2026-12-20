@@ -151,7 +151,7 @@ jobs:
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
       - name: Configure native and firmware toolchains
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
+          brew install --formula dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
           mkdir uefi-toolchain
           for tool in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
             ln -s "$(brew --prefix llvm)/bin/$tool" uefi-toolchain/
@@ -162,7 +162,10 @@ jobs:
           echo "UNIXNU_NATIVEMETAL_DIR=$PWD/NativeMetal" >> "$GITHUB_ENV"
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          channel=$(python3 -c 'import tomllib; print(tomllib.load(open("NativeMetal/rust-toolchain.toml","rb"))["toolchain"]["channel"])')
+          channel=stable
+          if [ -f NativeMetal/rust-toolchain.toml ]; then
+            channel=$(python3 -c 'import tomllib; print(tomllib.load(open("NativeMetal/rust-toolchain.toml","rb"))["toolchain"]["channel"])')
+          fi
           rustup toolchain install "$channel" --profile minimal --component rust-src
           rustup default "$channel"
       - name: Download private inputs

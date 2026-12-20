@@ -32,7 +32,13 @@ PY
     gh release create "$tag" -R "$repo" --notes "Private build" "${files[@]}"
     ;;
   failure)
-    gh release create "$tag-failure-$GITHUB_RUN_ATTEMPT" -R "$repo" --draft --notes "Private diagnostics" "$RUNNER_TEMP"/logs/*.log
+    shopt -s nullglob
+    logs=("$RUNNER_TEMP"/logs/*.log)
+    if (( ${#logs[@]} == 0 )); then
+      echo "::notice::No build logs found. Skipping private diagnostics."
+      exit 0
+    fi
+    gh release create "$tag-failure-$GITHUB_RUN_ATTEMPT" -R "$repo" --draft --notes "Private diagnostics" "${logs[@]}"
     ;;
   *) exit 2 ;;
 esac
