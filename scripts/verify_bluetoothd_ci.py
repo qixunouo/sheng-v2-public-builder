@@ -346,7 +346,7 @@ def embedded_container(blob):
         raise ValueError("Invalid kernel gzip") from exc
     if not stream.eof:
         raise ValueError("Truncated kernel gzip")
-    for pos in range(0, len(kernel) - 23, 4096):
+    for pos in range(0, len(kernel) - 23, 16):
         if kernel.startswith(UNXNFAT1_MAGIC, pos):
             length, chunk, count = struct.unpack_from("<QII", kernel, pos + 8)
             if (length and length % 512 == 0 and chunk == UNXNFAT1_CHUNK
